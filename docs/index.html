@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Which crop grows here? | Sentinel-2 crop types, NRW and Brandenburg</title>
+<meta name="description" content="How early in the season Sentinel-2 can tell the crop of a field, tested on unseen areas, an unseen year and an unseen state: 31,000 fields in North Rhine-Westphalia and Brandenburg, 2026.">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e6e8ec; --mute:#9aa3b2; --acc:#5aa0ec; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font:14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #map { position:absolute; inset:0 0 0 410px; background:#0f1115; }
+  #panel { position:absolute; left:0; top:0; bottom:0; width:410px; overflow-y:auto; padding:20px 20px 28px;
+    background:var(--panel); border-right:1px solid var(--line); }
+  h1 { font-size:19px; margin:0 0 6px; line-height:1.25; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.6px; color:var(--mute); margin:20px 0 8px; font-weight:600; }
+  .sub { color:var(--mute); margin:0 0 14px; font-size:13px; }
+  .seg { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin:10px 0 12px; }
+  .seg.two { grid-template-columns:1fr 1fr; }
+  .seg button { padding:7px 6px; border-radius:8px; border:1px solid var(--line); background:transparent;
+    color:var(--text); cursor:pointer; font:inherit; font-size:12.5px; }
+  .seg button.on { background:var(--acc); border-color:var(--acc); color:#0b1220; font-weight:600; }
+  .seg button:focus-visible, select:focus-visible { outline:2px solid #fff; outline-offset:1px; }
+  select { width:100%; padding:7px 8px; border-radius:8px; border:1px solid var(--line); background:#1d212a; color:var(--text); font:inherit; font-size:12.5px; }
+  .kpis { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:12px 0 4px; }
+  .kpi { font-size:12px; color:var(--mute); }
+  .kpi b { display:block; color:var(--text); font-size:20px; font-weight:650; }
+  .kpi i { font-style:normal; font-size:12px; color:var(--mute); }
+  .lg div { font-size:12.5px; margin:3px 0; }
+  .lg span.n { color:var(--mute); float:right; }
+  .dot { display:inline-block; width:11px; height:11px; border-radius:2px; margin-right:7px; vertical-align:-1px; border:1px solid #3a4150; }
+  .note { font-size:12px; color:var(--mute); border-top:1px solid var(--line); margin-top:18px; padding-top:12px; }
+  .note a { color:var(--acc); }
+  #info { min-height:60px; font-size:12.5px; }
+  #info b { color:var(--text); }
+  table { border-collapse:collapse; width:100%; font-size:12.5px; }
+  td { padding:2px 0; } td:last-child { text-align:right; color:var(--text); }
+  .bar { height:6px; background:var(--acc); border-radius:3px; margin:1px 0 5px; }
+  @media (max-width: 800px) {
+    body { display:flex; flex-direction:column; }
+    #map { position:relative; inset:auto; height:58vh; flex:none; order:-1; }
+    #panel { position:relative; width:auto; height:auto; bottom:auto; border-right:0; border-bottom:1px solid var(--line); overflow:visible; flex:none; }
+  }
+</style>
+</head>
+<body>
+<div id="panel">
+  <h1>Which crop grows here?</h1>
+  <p class="sub">What Sentinel-2 tells about each field in 2026, using only images up to the chosen month. The model never saw these areas, this year or Brandenburg during training. Click a field.</p>
+  <h2>Region</h2>
+  <div class="seg two" id="regions">
+    <button data-r="0">North Rhine-Westphalia</button>
+    <button data-r="1">Brandenburg</button>
+  </div>
+  <h2>Images up to the end of</h2>
+  <div class="seg" id="months"></div>
+  <div class="kpis" id="kpis"></div>
+  <h2>Crop</h2>
+  <select id="crop" aria-label="Show one crop only"><option value="-1">All crops</option></select>
+  <h2>Answer</h2>
+  <div class="lg" id="lg"></div>
+  <h2>Selected field</h2>
+  <div id="info" class="kpi">Click a field.</div>
+  <div class="note">
+    <b>Fields</b>: arable and grassland fields from 1&nbsp;ha in 10&nbsp;km test blocks; in NRW every second block is shown. The true crop is what the farmer declared for 2026.
+    <b>Sure</b>: the model gives its answer at least 90&nbsp;%. Of these answers, about 99&nbsp;% are right in NRW and 98&nbsp;% in Brandenburg.<br><br>
+    Brandenburg is harder: rye and sandy soils are more common there and sunflowers hardly grow in NRW, where the model learned. Sugar beet and potatoes are too rare in the Brandenburg blocks to judge. A research test, not an official crop map.<br><br>
+    Data: Landwirtschaftskammer NRW, dl-de/by-2-0; GeoBasis-DE/LGB, dl-de/by-2-0 (both processed). Contains modified Copernicus Sentinel data 2022–2026, via Microsoft Planetary Computer. &middot;
+    <a href="https://github.com/ayouboihi/crop-types-germany">Code</a> &middot; Ayoub Oihi
+  </div>
+</div>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const map = L.map("map", { zoomSnap: .25, minZoom: 7, maxZoom: 17, preferCanvas: true });
+const esri = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_";
+L.tileLayer(esri + "Base/MapServer/tile/{z}/{y}/{x}", { maxZoom: 17, maxNativeZoom: 16, attribution: "Tiles &copy; Esri" }).addTo(map);
+L.tileLayer(esri + "Reference/MapServer/tile/{z}/{y}/{x}", { maxZoom: 17, maxNativeZoom: 16, pane: "shadowPane" }).addTo(map);
+const CAT = [["#5aa0ec", "Right and sure"], ["#3a6fb5", "Right, not sure"], ["#e8704f", "Wrong"]];
+const n = v => v.toLocaleString("en-US"), row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`;
+let F, M, P, reg = 0, mo = 2, crop = -1, sel, sIdx = -1, bounds = [];
+// record: region, true class, ha, [[class, %] x 3 for each month], rings
+const cat = r => { const a = r[3][mo * 3]; return a[0] !== r[1] ? 2 : a[1] >= 90 ? 0 : 1; };
+const shown = r => r[0] === reg && (crop < 0 || r[1] === crop);
+function draw() {
+  const cnt = [0, 0, 0];
+  P.forEach((p, i) => {
+    const r = F[i], on = shown(r);
+    if (on) cnt[cat(r)]++;
+    p.setStyle({ fillColor: CAT[cat(r)][0], fillOpacity: on ? .95 : 0, stroke: on && map.getZoom() >= 13 });
+  });
+  const tot = cnt[0] + cnt[1] + cnt[2];
+  $("lg").innerHTML = CAT.map((c, k) => `<div><span class="dot" style="background:${c[0]}"></span>${c[1]}<span class="n">${n(cnt[k])} (${tot ? Math.round(cnt[k] / tot * 100) : 0} %)</span></div>`).join("");
+  const s = M.score[M.months[mo]][reg ? "Brandenburg 2026" : "new places and year, NRW 2026"];
+  $("kpis").innerHTML = `<div class="kpi">Fields right<b>${s[0]} %</b><i>all test fields of the region</i></div><div class="kpi">Mean F1<b>${(s[1] / 100).toFixed(2)}</b><i>over 10 crops, 1 is perfect</i></div>`;
+  document.querySelectorAll("#regions button").forEach(b => { const on = +b.dataset.r === reg; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  document.querySelectorAll("#months button").forEach(b => { const on = +b.dataset.m === mo; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  if (sIdx >= 0) info(sIdx);
+}
+function info(i) {
+  const r = F[i]; sIdx = i; if (sel) map.removeLayer(sel);
+  sel = L.polygon(P[i].getLatLngs(), { color: "#fff", weight: 2, fill: false, interactive: false }).addTo(map);
+  const a = r[3].slice(mo * 3, mo * 3 + 3);
+  $("info").innerHTML = `<b>${M.classes[r[1]]}</b> (declared) &middot; ${r[2]} ha<br><span style="color:var(--mute)">Model, images up to the end of ${M.months[mo]}:</span>` +
+    a.map(([c, p]) => `<table>${row(M.classes[c] + (c === r[1] ? " ✓" : ""), p + " %")}</table><div class="bar" style="width:${p}%;${c === r[1] ? "" : "background:#5f6878"}"></div>`).join("") +
+    `<table>${M.months.map((m, k) => row("End of " + m, M.classes[r[3][k * 3][0]] + (r[3][k * 3][0] === r[1] ? " ✓" : " ✗"))).join("")}</table>`;
+  if (innerWidth <= 800) $("info").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+function go(r) { reg = r; sIdx = -1; if (sel) map.removeLayer(sel); $("info").textContent = "Click a field."; map.fitBounds(bounds[r], { padding: [10, 10] }); draw(); }
+Promise.all(["meta", "fields"].map(f => fetch(`data/${f}.json`).then(r => { if (!r.ok) throw r.status; return r.json(); }))).then(([m, f]) => {
+  M = m; F = f;
+  $("months").innerHTML = M.months.map((x, k) => `<button data-m="${k}">${x}</button>`).join("");
+  $("crop").innerHTML += M.classes.map((c, k) => `<option value="${k}">${c}</option>`).join("");
+  bounds = [L.latLngBounds([]), L.latLngBounds([])];
+  P = F.map((r, i) => {
+    const g = r[4].map(q => { let a = 0, o = 0, z = []; for (let k = 0; k < q.length; k += 2) z.push([51 + (a += q[k]) / 1e5, 10 + (o += q[k + 1]) / 1e5]); return z; });
+    bounds[r[0]].extend(g[0][0]);
+    return L.polygon(g, { color: "#0f1115", weight: .5, fillOpacity: .95, smoothFactor: .5 }).on("click", () => { if (shown(F[i])) info(i); });
+  });
+  L.layerGroup(P).addTo(map);
+  let edge = null; map.on("zoomend", () => { const e = map.getZoom() >= 13; if (e !== edge) { edge = e; P.forEach((p, i) => p.setStyle({ stroke: e && shown(F[i]) })); } });
+  document.querySelectorAll("#regions button").forEach(b => b.onclick = () => go(+b.dataset.r));
+  document.querySelectorAll("#months button").forEach(b => b.onclick = () => { mo = +b.dataset.m; draw(); });
+  $("crop").onchange = e => { crop = +e.target.value; draw(); };
+  go(0);
+}).catch(() => { $("info").textContent = "The map data could not be loaded. Please reload the page."; });
+</script>
+</body>
+</html>
